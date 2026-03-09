@@ -1,0 +1,1434 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AI 雲端秘書：旗艦商務版</title>
+    <!-- 引入 Tailwind CSS (UI 框架) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 React 與 ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <!-- 引入 Babel (用來在瀏覽器編譯 JSX) -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- 引入 Lucide Icons (圖示庫) -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- 自訂 Tailwind 設定，維持深藍商務質感 -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        slate: { 800: '#1e293b', 900: '#0f172a' }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* 隱藏滾動條但保持可滾動 */
+        .scrollbar-hide::-webkit-scrollbar { display: none; }
+        .scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
+        body { background-color: #0f172a; margin: 0; padding: 0; overscroll-behavior-y: none; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <!-- Firebase SDK 引入 (模組化) -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, onAuthStateChanged, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // ==========================================
+        // 🔴 老闆請注意：在這裡貼上您的 Firebase 金鑰 🔴
+        // ==========================================
+        const firebaseConfig = {
+            apiKey: "AIzaSyAegxRQtyu-s2u0n3CdbKGLfBhi_HigsYI",
+            authDomain: "ai-secretary-a7d60.firebaseapp.com",
+            projectId: "ai-secretary-a7d60",
+            storageBucket: "ai-secretary-a7d60.firebasestorage.app",
+            messagingSenderId: "885412186819",
+            appId: "1:885412186819:web:da87b0912d31c7e3d0f076"
+        };
+        // ==========================================
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = 'ai-secretary-premium'; // 固定的 App ID
+
+        // 將 Firebase 服務掛載到 window，讓下面的 React 程式碼可以使用
+        window.firebaseServices = { auth, db, collection, doc, setDoc, deleteDoc, onSnapshot, onAuthStateChanged, signInAnonymously, appId };
+    </script>
+
+    <!-- React 應用程式碼 -->
+    <script type="text/babel" data-type="module">
+        const { useState, useEffect, useMemo, useRef } = React;
+
+        // 建立簡易版的 Lucide 圖示元件
+        const Icon = ({ name, size = 24, className = '', onClick }) => {
+            const iconRef = useRef(null);
+            useEffect(() => {
+                if (iconRef.current && window.lucide) {
+                    iconRef.current.innerHTML = '';
+                    window.lucide.createIcons({ icons: { [name]: window.lucide.icons[name] }, nameAttr: 'data-lucide', attrs: { class: className, width: size, height: size }});
+                    const iconElement = document.createElement('i');
+                    iconElement.setAttribute('data-lucide', name);
+                    iconRef.current.appendChild(iconElement);
+                    window.lucide.createIcons({ root: iconRef.current });
+                }
+            }, [name, size, className]);
+            return <span ref={iconRef} className={`inline-flex items-center justify-center ${className}`} onClick={onClick} style={{ cursor: onClick ? 'pointer' : 'default' }} />;
+        };
+
+        // --- 戰略資產詳細視圖元件 ---
+        const EntityDetailView = ({ entity, onClose, showNotification, onUpdateEntity }) => {
+          const [localData, setLocalData] = useState(entity);
+          const [isEditing, setIsEditing] = useState(false);
+          const [isAiPanelOpen, setIsAiPanelOpen] = useState(false);
+          const [isAddingFile, setIsAddingFile] = useState(false);
+          const [newFileName, setNewFileName] = useState("");
+          const [newFileUrl, setNewFileUrl] = useState("");
+          const [fileToDelete, setFileToDelete] = useState(null);
+          const [isAnalyzing, setIsAnalyzing] = useState(false); 
+          const [showLinkInput, setShowLinkInput] = useState(false); 
+          const [cloudLinkUrl, setCloudLinkUrl] = useState("");
+          const [manualAiText, setManualAiText] = useState("");
+          const [isFullscreenAnalysis, setIsFullscreenAnalysis] = useState(false);
+
+          useEffect(() => { setLocalData(entity); }, [entity]);
+
+          const stageOptions = [
+            '初期建檔與評估', '初步接觸與意向確認', '合約談判與條件交換', 
+            '策略結盟確立', '專案執行中', '結案與後續維護', '暫緩/擱置'
+          ];
+
+          const handleSave = () => {
+            setIsEditing(false);
+            onUpdateEntity(localData);
+            showNotification("戰略資產資料已成功同步更新");
+          };
+
+          const handleAddFileSubmit = (e) => {
+            e.preventDefault();
+            if (newFileName.trim() !== "" && newFileUrl.trim() !== "") {
+              const newFileObj = { name: newFileName.trim(), url: newFileUrl.trim() };
+              const updatedData = { ...localData, files: [...(localData.files || []), newFileObj] };
+              setLocalData(updatedData);
+              onUpdateEntity(updatedData);
+              showNotification(`已新增雲端連結：${newFileName}`);
+              setNewFileName("");
+              setNewFileUrl("");
+              setIsAddingFile(false);
+            }
+          };
+
+          const handleRemoveFile = (indexToRemove) => {
+            const updatedData = { ...localData, files: localData.files.filter((_, idx) => idx !== indexToRemove) };
+            setLocalData(updatedData);
+            onUpdateEntity(updatedData);
+            showNotification("已安全移除該雲端檔案連結");
+            setFileToDelete(null);
+          };
+
+          const handleManualAiSubmit = () => {
+            if (!manualAiText.trim()) return;
+            const formattedAnalysis = `【外部 Gemini 匯入報告】\n${manualAiText}`;
+            const updatedData = {
+              ...localData,
+              strategyAnalysis: localData.strategyAnalysis 
+                ? localData.strategyAnalysis + '\n\n---\n\n' + formattedAnalysis 
+                : formattedAnalysis
+            };
+            setLocalData(updatedData);
+            onUpdateEntity(updatedData);
+            setManualAiText("");
+            setIsAiPanelOpen(false);
+            showNotification("已成功將 Gemini 分析報告匯入專案面板！");
+          };
+
+          const processResourceAndAnalyze = (type, resourceName) => {
+            setIsAiPanelOpen(false);
+            setIsAnalyzing(true);
+            showNotification(`啟動 AI 深度運算解析...`);
+
+            setTimeout(() => {
+              setIsAnalyzing(false);
+              const newAnalysis = `【${type}：${resourceName} - AI 深度解析報告】\n\n📌 資訊統整：\n系統已深度掃描並轉錄「${resourceName}」的內容。經語意辨識，本次重點聚焦於專案的推進時程、資源分配與合約條款的雙方底線。\n\n⚖️ 利弊分析：\n[優勢] 我方在核心技術與售後服務的完整度上獲得高度認可，掌握了談判主導權。\n[劣勢] 專案時程與對方期望有落差，且潛在的跨部門溝通成本可能導致進度延遲。\n\n💡 建議策略：\n1. 建議主動提出「分階段交付」方案，化解對方對時程的疑慮。\n2. 針對預算保留 10% 緩衝空間以應對突發需求，並盡速敲定下次對焦會議。`;
+              
+              const finalData = {
+                ...localData,
+                strategyAnalysis: localData.strategyAnalysis 
+                  ? localData.strategyAnalysis + '\n\n---\n\n' + newAnalysis 
+                  : newAnalysis
+              };
+              
+              setLocalData(finalData);
+              onUpdateEntity(finalData);
+              showNotification("AI 解析完成！已將利弊對策匯入專案面板");
+            }, 2500);
+          };
+
+          const handleAiFileSelect = (e, type) => {
+            const file = e.target.files[0];
+            if (file) processResourceAndAnalyze(type, file.name);
+            e.target.value = null;
+          };
+
+          const handleLinkSubmit = (e) => {
+            e.preventDefault();
+            if (cloudLinkUrl.trim() !== "") {
+              processResourceAndAnalyze('雲端文件', '外部連結_解析檔');
+              setShowLinkInput(false);
+              setCloudLinkUrl("");
+            }
+          };
+
+          return (
+            <div className="fixed inset-0 z-[200] bg-[#0f172a] animate-in slide-in-from-right duration-300 flex flex-col">
+              {isFullscreenAnalysis && (
+                <div className="fixed inset-0 z-[300] bg-[#0f172a]/95 backdrop-blur-xl flex flex-col animate-in fade-in zoom-in-95 duration-200 p-6">
+                  <div className="flex justify-between items-center mb-6 mt-4">
+                     <h3 className="text-white text-xl font-bold flex items-center gap-2"><Icon name="Activity" size={24} className="text-purple-400"/> 專案推進與策略分析 (滿版)</h3>
+                     <button onClick={() => setIsFullscreenAnalysis(false)} className="bg-white/10 p-2.5 rounded-2xl text-white/60 hover:text-white transition-colors active:scale-95"><Icon name="X" size={24}/></button>
+                  </div>
+                  <div className="flex-1 bg-[#1e293b] rounded-[2rem] border border-purple-500/20 p-6 md:p-10 overflow-y-auto shadow-2xl">
+                     <p className="text-base text-white/90 leading-loose whitespace-pre-wrap font-medium">
+                       {localData.strategyAnalysis || '尚無分析紀錄。'}
+                     </p>
+                  </div>
+                </div>
+              )}
+
+              <div className="p-6 flex items-center justify-between border-b border-white/5 bg-[#1e293b]/50 backdrop-blur-xl relative z-20">
+                <button onClick={onClose} className="text-white/40 hover:text-white flex items-center gap-2 text-sm font-bold"><Icon name="ChevronRight" className="rotate-180" size={20}/> 返回</button>
+                <div className="flex gap-2">
+                  {isEditing ? (
+                     <button onClick={handleSave} className="bg-emerald-600 p-2 rounded-xl text-white shadow-lg active:scale-95 transition-all"><Icon name="Save" size={18}/></button>
+                  ) : (
+                     <button onClick={() => setIsEditing(true)} className="p-2 bg-white/5 rounded-xl text-white/60 hover:text-white transition-colors"><Icon name="Edit3" size={18}/></button>
+                  )}
+                  <button className="bg-blue-600 p-2 rounded-xl text-white shadow-lg"><Icon name="Share2" size={18}/></button>
+                </div>
+              </div>
+              
+              <div className="flex-1 overflow-y-auto p-6 space-y-8 pb-32 relative">
+                 {isAnalyzing && (
+                   <div className="absolute inset-0 z-10 bg-[#0f172a]/60 backdrop-blur-sm flex flex-col items-center justify-center animate-in fade-in">
+                     <div className="w-16 h-16 bg-blue-600 rounded-[2rem] flex items-center justify-center relative mb-4 shadow-[0_0_40px_rgba(37,99,235,0.4)]">
+                        <div className="absolute inset-0 bg-blue-500 rounded-[2rem] animate-ping opacity-40"></div>
+                        <Icon name="Sparkles" size={24} className="text-white relative z-10" />
+                     </div>
+                     <p className="text-blue-400 text-xs font-bold tracking-widest uppercase animate-pulse relative z-10">Gemini 解析運算中...</p>
+                   </div>
+                 )}
+
+                 <div className="space-y-2">
+                    <span className="text-[10px] font-bold px-2 py-1 bg-blue-500/20 text-blue-400 rounded uppercase tracking-widest">{localData.type}</span>
+                    {isEditing ? (
+                      <input className="w-full bg-white/5 border border-white/10 rounded-lg p-3 text-xl font-bold text-white outline-none focus:border-blue-500 transition-colors mt-2" value={localData.title || localData.name} onChange={(e)=>setLocalData({...localData, title: e.target.value, name: e.target.value})} />
+                    ) : (
+                      <h2 className="text-2xl font-bold text-white">{localData.title || localData.name}</h2>
+                    )}
+                 </div>
+
+                 <section className="space-y-3">
+                    <div className="flex justify-between items-center">
+                      <h4 className="text-white/40 text-[10px] font-bold uppercase tracking-widest flex items-center gap-2"><Icon name="Activity" size={14} className="text-purple-400"/> 目前專案推進階段與分析</h4>
+                      <button onClick={() => setIsFullscreenAnalysis(true)} className="text-purple-400 bg-purple-500/10 p-1.5 rounded-lg hover:bg-purple-500/20 transition-colors flex items-center gap-1 text-[10px] font-bold">
+                         <Icon name="Maximize2" size={12}/> 滿版閱讀
+                      </button>
+                    </div>
+                    <div className="bg-gradient-to-br from-[#1e293b] to-[#0f172a] p-5 rounded-[2rem] border border-purple-500/20 shadow-xl">
+                      <div className="mb-4 flex items-center gap-3">
+                        <span className="text-white/40 text-xs font-bold shrink-0">目前階段：</span>
+                        {isEditing ? (
+                          <select 
+                            className="flex-1 bg-[#0f172a] border border-white/10 rounded-lg p-2 text-xs font-bold text-purple-400 outline-none focus:border-purple-500 transition-colors appearance-none"
+                            value={localData.stage || stageOptions[0]}
+                            onChange={(e)=>setLocalData({...localData, stage: e.target.value})}
+                          >
+                            {stageOptions.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                          </select>
+                        ) : (
+                          <span className="text-xs font-bold bg-purple-500/20 text-purple-400 px-3 py-1 rounded-md">{localData.stage || '未設定'}</span>
+                        )}
+                      </div>
+                      
+                      <div className="bg-[#0f172a] rounded-2xl p-4 border border-white/5 relative">
+                        {isEditing ? (
+                          <textarea 
+                            className="w-full bg-transparent border-none text-xs text-white/90 leading-relaxed resize-none focus:ring-0 p-0 outline-none h-48" 
+                            value={localData.strategyAnalysis || ''} 
+                            onChange={(e)=>setLocalData({...localData, strategyAnalysis: e.target.value})} 
+                            placeholder="在此輸入您與 AI 共同分析的情勢、利弊與接下來的策略..."
+                          />
+                        ) : (
+                          <p className="text-xs text-white/80 leading-relaxed whitespace-pre-wrap max-h-48 overflow-y-auto pr-2 custom-scrollbar">
+                            {localData.strategyAnalysis || <span className="text-white/20 italic">尚無分析紀錄。點擊右下角 AI 助理，將外部 Gemini 的分析結果貼上至此。</span>}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                 </section>
+
+                 <section className="space-y-3">
+                    <h4 className="text-white/40 text-[10px] font-bold uppercase tracking-widest flex items-center gap-2"><Icon name="Database" size={14}/> 背景情報紀錄</h4>
+                    <div className="bg-white/5 p-6 rounded-[2rem] border border-white/5">
+                      {isEditing ? (
+                        <textarea className="w-full bg-transparent border-none text-sm text-white outline-none h-32 resize-none focus:ring-0 p-0" value={localData.background} onChange={(e)=>setLocalData({...localData, background: e.target.value})} placeholder="記錄該實體的背景資訊..." />
+                      ) : (
+                        <p className="text-sm text-white/80 leading-relaxed">{localData.background}</p>
+                      )}
+                    </div>
+                 </section>
+
+                 <section className="space-y-3">
+                    <div className="flex justify-between items-center">
+                      <h4 className="text-white/40 text-[10px] font-bold uppercase tracking-widest flex items-center gap-2"><Icon name="HardDrive" size={14}/> 雲端檔案與記錄</h4>
+                    </div>
+
+                    <div className="bg-[#1e293b] p-4 rounded-[1.5rem] border border-white/5">
+                       <div className="flex justify-between items-center mb-3">
+                          <span className="text-xs text-white/40 font-bold">專案相關雲端連結</span>
+                          <button onClick={() => setIsAddingFile(!isAddingFile)} className="p-1.5 bg-blue-600/20 rounded-md text-blue-400 hover:text-blue-300 hover:bg-blue-600/30 transition-all active:scale-95 flex items-center gap-1 text-[10px] font-bold">
+                            <Icon name="Plus" size={14}/> 新增連結
+                          </button>
+                       </div>
+
+                       {isAddingFile && (
+                         <form onSubmit={handleAddFileSubmit} className="mb-4 bg-[#0f172a] p-3 rounded-xl border border-blue-500/30 flex flex-col gap-3 animate-in fade-in zoom-in-95">
+                           <div>
+                             <label className="text-white/30 text-[9px] uppercase font-bold tracking-widest pl-1 mb-1 block">檔案/文件名稱</label>
+                             <input autoFocus value={newFileName} onChange={e => setNewFileName(e.target.value)} placeholder="例如：Q4 預算總表" className="w-full bg-transparent text-xs text-white px-2 py-1 border-b border-white/10 outline-none focus:border-blue-500 transition-colors" required />
+                           </div>
+                           <div>
+                             <label className="text-white/30 text-[9px] uppercase font-bold tracking-widest pl-1 mb-1 block">雲端網址 (URL)</label>
+                             <input type="url" value={newFileUrl} onChange={e => setNewFileUrl(e.target.value)} placeholder="https://drive.google.com/..." className="w-full bg-transparent text-xs text-white px-2 py-1 border-b border-white/10 outline-none focus:border-blue-500 transition-colors" required />
+                           </div>
+                           <div className="flex justify-end gap-2 mt-1">
+                             <button type="button" onClick={()=>setIsAddingFile(false)} className="text-white/40 text-[10px] font-bold px-3 py-1.5 hover:text-white transition-colors">取消</button>
+                             <button type="submit" className="bg-blue-600 text-white px-4 py-1.5 rounded-lg text-[10px] font-bold shadow-lg active:scale-95">儲存連結</button>
+                           </div>
+                         </form>
+                       )}
+
+                       <div className="space-y-2">
+                         {(!localData.files || localData.files.length === 0) ? (
+                           <p className="text-white/20 text-xs py-4 text-center">尚無檔案，請點擊新增連結</p>
+                         ) : localData.files.map((f, i) => (
+                           <div key={i} className="bg-[#0f172a] p-3 rounded-xl border border-white/5 flex items-center justify-between group transition-colors hover:border-blue-500/30">
+                             <div className="flex items-center gap-3 overflow-hidden">
+                               <Icon name="FileText" size={16} className="text-blue-400 shrink-0"/>
+                               <span className="text-white/80 text-xs font-medium truncate">{f.name || f}</span>
+                             </div>
+                             <div className="flex items-center gap-1 shrink-0">
+                               <button onClick={() => window.open(f.url || 'https://drive.google.com/drive/folders/1da9z5BR14cEbhVgXp2rG7ccjQDvsVGlN?usp=sharing', '_blank')} className="text-white/40 bg-white/5 px-2 py-1.5 rounded-lg hover:text-blue-400 hover:bg-blue-500/10 transition-colors flex items-center gap-1.5 text-[10px] font-bold" title="開啟連結">
+                                  <Icon name="ExternalLink" size={12} /> 開啟
+                               </button>
+                               <button onClick={() => setFileToDelete(i)} className="text-white/20 hover:text-red-400 p-2 transition-colors" title="移除"><Icon name="Trash2" size={14}/></button>
+                             </div>
+                           </div>
+                         ))}
+                       </div>
+                    </div>
+                 </section>
+              </div>
+
+              <div className="fixed bottom-8 right-6 z-[210]">
+                 <button onClick={() => { setIsAiPanelOpen(!isAiPanelOpen); setShowLinkInput(false); }} className="bg-gradient-to-br from-blue-600 to-purple-600 w-14 h-14 rounded-full shadow-[0_10px_30px_rgba(37,99,235,0.5)] flex items-center justify-center text-white ring-4 ring-[#0f172a] hover:scale-105 active:scale-95 transition-all">
+                    <Icon name="Sparkles" size={24} />
+                 </button>
+                 {isAiPanelOpen && (
+                   <div className="absolute bottom-16 right-0 w-72 bg-[#1e293b] border border-white/10 rounded-[2rem] shadow-[0_20px_50px_rgba(0,0,0,0.8)] p-5 animate-in zoom-in duration-200 origin-bottom-right">
+                      <div className="flex justify-between items-center mb-4">
+                         <p className="text-purple-300 text-[10px] font-bold uppercase tracking-widest flex items-center gap-1.5"><Icon name="ShieldCheck" size={14}/> 外部 AI 協同分析</p>
+                         <Icon name="X" size={16} className="text-white/40 cursor-pointer hover:text-white transition-colors" onClick={()=>setIsAiPanelOpen(false)}/>
+                      </div>
+                      
+                      <div className="space-y-4">
+                        <div className="bg-blue-500/10 p-3.5 rounded-xl border border-blue-500/20">
+                          <p className="text-blue-100/80 text-[11px] leading-relaxed mb-3">
+                            <span className="font-bold text-blue-400">Step 1.</span> 請點擊下方按鈕前往 Gemini 網頁版，上傳您的錄音或文件，並請它產出利弊與策略分析。
+                          </p>
+                          <button onClick={() => window.open('https://gemini.google.com/app', '_blank')} className="w-full bg-blue-600 text-white text-xs font-bold py-2.5 rounded-lg flex items-center justify-center gap-2 hover:bg-blue-500 transition-colors shadow-lg shadow-blue-900/50">
+                            <Icon name="ExternalLink" size={14}/> 前往 Gemini 分析
+                          </button>
+                        </div>
+
+                        <div className="bg-emerald-500/10 p-3.5 rounded-xl border border-emerald-500/20">
+                          <p className="text-emerald-100/80 text-[11px] leading-relaxed mb-2">
+                            <span className="font-bold text-emerald-400">Step 2.</span> 將 Gemini 的分析結果貼上至下方：
+                          </p>
+                          <textarea 
+                            value={manualAiText}
+                            onChange={(e) => setManualAiText(e.target.value)}
+                            placeholder="在此貼上資訊統整、利弊分析..." 
+                            className="w-full bg-[#0f172a] border border-white/10 rounded-lg p-2.5 text-xs text-white outline-none focus:border-emerald-500 h-28 resize-none mb-2 scrollbar-hide"
+                          />
+                          <button onClick={handleManualAiSubmit} disabled={!manualAiText.trim()} className="w-full bg-emerald-600 text-white text-xs font-bold py-2.5 rounded-lg flex items-center justify-center gap-2 hover:bg-emerald-500 transition-colors disabled:opacity-50 shadow-lg shadow-emerald-900/50">
+                            <Icon name="Save" size={14}/> 儲存至專案面板
+                          </button>
+                        </div>
+                      </div>
+                   </div>
+                 )}
+              </div>
+
+              {fileToDelete !== null && (
+                <div className="fixed inset-0 z-[400] bg-[#0f172a]/80 backdrop-blur-md flex items-center justify-center p-6 animate-in fade-in">
+                  <div className="bg-[#1e293b] w-full max-w-sm rounded-[2rem] border border-white/10 p-6 shadow-2xl text-center">
+                    <div className="w-16 h-16 bg-red-500/10 text-red-500 rounded-full flex items-center justify-center mx-auto mb-4">
+                      <Icon name="Trash2" size={32} />
+                    </div>
+                    <h3 className="text-white font-bold text-lg mb-2">確認移除紀錄</h3>
+                    <p className="text-white/60 text-sm mb-6 leading-relaxed">您確定要移除檔案紀錄「{localData.files[fileToDelete]?.name || localData.files[fileToDelete]}」嗎？</p>
+                    <div className="flex gap-3">
+                      <button onClick={() => setFileToDelete(null)} className="flex-1 bg-white/5 hover:bg-white/10 text-white font-bold py-3 rounded-xl transition-all">取消保留</button>
+                      <button onClick={() => handleRemoveFile(fileToDelete)} className="flex-1 bg-red-500 hover:bg-red-600 text-white font-bold py-3 rounded-xl shadow-lg shadow-red-900/40 transition-all">確認移除</button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        };
+
+        // --- 共用月曆元件 ---
+        const MonthlyCalendar = ({ selectedDate, onSelectDate, items }) => {
+          const daysInMonth = Array.from({length: 31}, (_, i) => i + 1);
+          const firstDayOffset = Array.from({length: 0}, (_, i) => i); 
+
+          return (
+            <div className="bg-[#1e293b] p-3 rounded-[2rem] border border-white/5 mb-6 shadow-xl animate-in fade-in zoom-in-95 duration-300">
+              <div className="flex justify-between items-center mb-4 px-3 pt-2">
+                 <span className="text-white font-bold text-sm">2026年 3月</span>
+                 <div className="flex gap-2">
+                    <button className="text-white/40 hover:text-white"><Icon name="ChevronRight" className="rotate-180" size={16}/></button>
+                    <button className="text-white/40 hover:text-white"><Icon name="ChevronRight" size={16}/></button>
+                 </div>
+              </div>
+              <div className="grid grid-cols-7 gap-1 text-center mb-2">
+                 {['日','一','二','三','四','五','六'].map(d=><div key={d} className="text-[10px] text-white/40 font-bold">{d}</div>)}
+              </div>
+              <div className="grid grid-cols-7 gap-1">
+                 {firstDayOffset.map(b => <div key={`b${b}`} />)}
+                 {daysInMonth.map(d => {
+                    const dateStr = `2026-03-${d.toString().padStart(2, '0')}`;
+                    const dayItems = items.filter(item => item.date === dateStr);
+                    const isSelected = selectedDate === dateStr;
+                    return (
+                      <div 
+                        key={d} 
+                        onClick={() => onSelectDate(dateStr)} 
+                        className={`min-h-[60px] p-1 flex flex-col items-center rounded-xl text-xs cursor-pointer transition-all border border-transparent ${isSelected ? 'bg-blue-600/20 border-blue-500/50' : 'bg-white/5 hover:bg-white/10'}`}
+                      >
+                         <span className={`font-bold mb-1 ${isSelected ? 'text-blue-400' : 'text-white/80'}`}>{d}</span>
+                         <div className="w-full flex flex-col gap-0.5 px-0.5">
+                            {dayItems.slice(0, 2).map((item, idx) => {
+                              let itemBg = 'bg-blue-500';
+                              if (item.priority === 'high') itemBg = 'bg-red-500';
+                              else if (item.priority === 'medium') itemBg = 'bg-yellow-500';
+                              else if (item.priority === 'low') itemBg = 'bg-emerald-500';
+                              else if (item.type === 'online') itemBg = 'bg-amber-500';
+                              else if (item.type === 'physical') itemBg = 'bg-blue-600';
+
+                              return (
+                                <div key={idx} className={`text-[8px] ${itemBg} text-white rounded-[4px] px-1 truncate w-full text-center shadow-sm`}>
+                                  {item.title}
+                                </div>
+                              )
+                            })}
+                            {dayItems.length > 2 && <div className="text-[8px] text-white/40 text-center">+{dayItems.length - 2}</div>}
+                         </div>
+                      </div>
+                    )
+                 })}
+              </div>
+            </div>
+          );
+        };
+
+        // --- 員工詳細視圖元件 ---
+        const EmployeeDetailView = ({ employee, onClose, showNotification, onUpdateEmployee }) => {
+          const [localData, setLocalData] = useState(employee);
+          const [newProject, setNewProject] = useState("");
+          const [isAddingProject, setIsAddingProject] = useState(false);
+          const [isEditingNote, setIsEditingNote] = useState(false);
+          const [isEditingProfile, setIsEditingProfile] = useState(false);
+          const [projectToDelete, setProjectToDelete] = useState(null);
+
+          useEffect(() => { setLocalData(employee); }, [employee]);
+
+          const handleSaveProfile = () => {
+            setIsEditingProfile(false);
+            onUpdateEmployee(localData);
+            showNotification("團隊成員基本資料已更新");
+          };
+
+          const handleAddProjectSubmit = (e) => {
+            e.preventDefault();
+            if (newProject && newProject.trim() !== "") {
+              const updatedData = { ...localData, projects: [...(localData.projects || []), newProject.trim()] };
+              setLocalData(updatedData);
+              onUpdateEmployee(updatedData);
+              showNotification(`已新增負責專案：${newProject}`);
+              setNewProject("");
+              setIsAddingProject(false);
+            }
+          };
+
+          const executeRemoveProject = () => {
+            if (projectToDelete !== null) {
+              const updatedData = { ...localData, projects: localData.projects.filter((_, idx) => idx !== projectToDelete) };
+              setLocalData(updatedData);
+              onUpdateEmployee(updatedData);
+              showNotification("已安全移除該負責專案");
+              setProjectToDelete(null);
+            }
+          };
+
+          const handleSaveNote = () => {
+            onUpdateEmployee(localData);
+            setIsEditingNote(false);
+            showNotification("備註紀錄已安全儲存");
+          };
+
+          return (
+            <div className="fixed inset-0 z-[200] bg-[#0f172a] animate-in slide-in-from-right duration-300 flex flex-col">
+              <div className="p-6 flex items-center justify-between border-b border-white/5 bg-[#1e293b]/50 backdrop-blur-xl">
+                <button onClick={onClose} className="text-white/40 hover:text-white flex items-center gap-2 text-sm font-bold"><Icon name="ChevronRight" className="rotate-180" size={20}/> 返回團隊</button>
+                <div className="flex gap-2">
+                  {isEditingProfile ? (
+                     <button onClick={handleSaveProfile} className="bg-emerald-600 p-2 rounded-xl text-white shadow-lg active:scale-95 transition-all"><Icon name="Save" size={18}/></button>
+                  ) : (
+                     <button onClick={() => setIsEditingProfile(true)} className="p-2 bg-white/5 rounded-xl text-white/60 hover:text-white transition-colors"><Icon name="Edit3" size={18}/></button>
+                  )}
+                </div>
+              </div>
+              
+              <div className="flex-1 overflow-y-auto p-6 space-y-8 pb-32">
+                 <div className="flex items-center gap-4">
+                    <div className="w-16 h-16 rounded-[1.5rem] bg-gradient-to-br from-indigo-500 to-blue-600 flex items-center justify-center text-white font-bold text-2xl shadow-lg shrink-0">
+                       {localData.name[0] || '?'}
+                    </div>
+                    <div className="flex-1">
+                       {isEditingProfile ? (
+                         <div className="space-y-2 animate-in fade-in">
+                           <input className="w-full bg-white/5 border border-white/10 rounded-lg p-2 text-lg font-bold text-white outline-none focus:border-blue-500 transition-colors placeholder:text-white/30" value={localData.name} onChange={(e)=>setLocalData({...localData, name: e.target.value})} placeholder="員工姓名" />
+                           <input className="w-full bg-white/5 border border-white/10 rounded-lg p-2 text-xs text-blue-400 outline-none focus:border-blue-500 transition-colors placeholder:text-blue-400/30" value={localData.title} onChange={(e)=>setLocalData({...localData, title: e.target.value})} placeholder="職稱" />
+                         </div>
+                       ) : (
+                         <>
+                           <h2 className="text-2xl font-bold text-white">{localData.name}</h2>
+                           <p className="text-blue-400 text-xs mt-1 font-medium">{localData.title}</p>
+                         </>
+                       )}
+                    </div>
+                 </div>
+
+                 <section className="bg-[#1e293b] p-5 rounded-[2rem] border border-white/5 shadow-xl">
+                    <div className="flex justify-between items-center mb-4">
+                      <h4 className="text-white font-bold text-sm flex items-center gap-2"><Icon name="Target" size={16} className="text-indigo-400"/> 負責專案</h4>
+                      <button onClick={() => setIsAddingProject(!isAddingProject)} className="text-[10px] bg-indigo-500/20 text-indigo-300 px-3 py-1.5 rounded-lg font-bold hover:bg-indigo-500/30 transition-colors flex items-center gap-1">
+                        <Icon name="Plus" size={12}/> 新增
+                      </button>
+                    </div>
+
+                    {isAddingProject && (
+                      <form onSubmit={handleAddProjectSubmit} className="mb-4 bg-[#0f172a] p-2 rounded-xl border border-indigo-500/30 flex gap-2 animate-in fade-in zoom-in-95">
+                        <input 
+                          autoFocus
+                          value={newProject} 
+                          onChange={e => setNewProject(e.target.value)} 
+                          placeholder="輸入新專案名稱..." 
+                          className="flex-1 bg-transparent text-xs text-white px-2 outline-none"
+                        />
+                        <button type="submit" className="bg-indigo-600 text-white px-3 py-1.5 rounded-lg text-[10px] font-bold">確認</button>
+                      </form>
+                    )}
+
+                    <div className="space-y-2">
+                      {(!localData.projects || localData.projects.length === 0) ? (
+                        <p className="text-white/30 text-xs text-center py-4">尚無負責專案</p>
+                      ) : localData.projects.map((proj, idx) => (
+                        <div key={idx} className="bg-white/5 p-3.5 rounded-xl border border-white/5 flex items-center justify-between group">
+                          <div className="flex items-center gap-3 overflow-hidden">
+                            <div className="w-1.5 h-1.5 rounded-full bg-indigo-500 shrink-0"></div>
+                            <span className="text-white/90 text-xs font-medium truncate">{proj}</span>
+                          </div>
+                          <button onClick={() => setProjectToDelete(idx)} className="text-white/20 hover:text-red-400 p-1 transition-colors"><Icon name="Trash2" size={14}/></button>
+                        </div>
+                      ))}
+                    </div>
+                 </section>
+
+                 <section className="bg-[#1e293b] p-5 rounded-[2rem] border border-white/5 shadow-xl">
+                    <div className="flex justify-between items-center mb-4">
+                      <h4 className="text-white font-bold text-sm flex items-center gap-2"><Icon name="ShieldCheck" size={16} className="text-emerald-400"/> 專屬備註</h4>
+                      {isEditingNote ? (
+                        <button onClick={handleSaveNote} className="text-[10px] bg-emerald-500 text-white px-3 py-1.5 rounded-lg font-bold shadow-lg active:scale-95 transition-all flex items-center gap-1">
+                          <Icon name="Save" size={12}/> 儲存
+                        </button>
+                      ) : (
+                        <button onClick={() => setIsEditingNote(true)} className="text-[10px] bg-white/10 text-white/80 px-3 py-1.5 rounded-lg font-bold hover:bg-white/20 transition-colors flex items-center gap-1">
+                          <Icon name="Edit3" size={12}/> 編輯
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="bg-[#0f172a] rounded-2xl border border-white/5 p-4 min-h-[120px]">
+                      {isEditingNote ? (
+                        <textarea 
+                          autoFocus
+                          className="w-full h-full min-h-[100px] bg-transparent border-none text-xs text-white/90 leading-relaxed resize-none p-0 focus:ring-0 outline-none placeholder:text-white/20" 
+                          value={localData.note} 
+                          onChange={(e)=>setLocalData({...localData, note: e.target.value})} 
+                          placeholder="在此記錄該成員的考核、私密觀察或未來規劃..."
+                        />
+                      ) : (
+                        <p className="text-xs text-white/70 leading-relaxed whitespace-pre-wrap">
+                          {localData.note || <span className="text-white/20 italic">點擊右上方編輯按鈕新增備註...</span>}
+                        </p>
+                      )}
+                    </div>
+                 </section>
+              </div>
+
+              {projectToDelete !== null && (
+                <div className="fixed inset-0 z-[400] bg-[#0f172a]/80 backdrop-blur-md flex items-center justify-center p-6 animate-in fade-in">
+                  <div className="bg-[#1e293b] w-full max-w-sm rounded-[2rem] border border-white/10 p-6 shadow-2xl text-center">
+                    <div className="w-16 h-16 bg-red-500/10 text-red-500 rounded-full flex items-center justify-center mx-auto mb-4">
+                      <Icon name="Trash2" size={32} />
+                    </div>
+                    <h3 className="text-white font-bold text-lg mb-2">確認移除專案</h3>
+                    <p className="text-white/60 text-sm mb-6 leading-relaxed">您確定要移除該名成員負責的專案「{localData.projects[projectToDelete]}」嗎？</p>
+                    <div className="flex gap-3">
+                      <button onClick={() => setProjectToDelete(null)} className="flex-1 bg-white/5 hover:bg-white/10 text-white font-bold py-3 rounded-xl transition-all">取消保留</button>
+                      <button onClick={executeRemoveProject} className="flex-1 bg-red-500 hover:bg-red-600 text-white font-bold py-3 rounded-xl shadow-lg shadow-red-900/40 transition-all">確認移除</button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        };
+
+        // --- 主應用程式 ---
+        const App = () => {
+          const [user, setUser] = useState(null);
+          const [isLoggingIn, setIsLoggingIn] = useState(false);
+
+          const [activeTab, setActiveTab] = useState('dashboard');
+          const [isCalling, setIsCalling] = useState(false);
+          const [notification, setNotification] = useState(null);
+          const [selectedEntity, setSelectedEntity] = useState(null);
+          const [selectedEmployee, setSelectedEmployee] = useState(null);
+          
+          const [scheduleViewMode, setScheduleViewMode] = useState('list'); 
+          const [taskViewMode, setTaskViewMode] = useState('list'); 
+          const [selectedDate, setSelectedDate] = useState('2026-03-09');
+          const [taskSortMode, setTaskSortMode] = useState('priority'); 
+          
+          const [showScheduleModal, setShowScheduleModal] = useState({ show: false, mode: 'add', data: null });
+          const [scheduleForm, setScheduleForm] = useState({ title: '', date: '', startHour: '14', endHour: '15', type: 'physical', address: '' });
+          
+          const [showTaskModal, setShowTaskModal] = useState({ show: false, mode: 'add', data: null });
+          const [taskForm, setTaskForm] = useState({ title: '', date: '', priority: 'medium', deadlineHour: '全天' });
+
+          const [showAddStrategyModal, setShowAddStrategyModal] = useState(false);
+          const [showAddEmployeeModal, setShowAddEmployeeModal] = useState(false);
+          const [modalMeetingType, setModalMeetingType] = useState('online');
+          
+          const [deleteConfirm, setDeleteConfirm] = useState({ isOpen: false, type: '', id: null, title: '' });
+
+          const [voiceInputSchedule, setVoiceInputSchedule] = useState(false);
+          const [voiceInputTask, setVoiceInputTask] = useState(false);
+
+          const [assistantDialogue, setAssistantDialogue] = useState({ user: '', ai: '老闆，我在聽。需要為您處理什麼事項？' });
+
+          const [entities, setEntities] = useState([]);
+          const [tasks, setTasks] = useState([]);
+          const [employees, setEmployees] = useState([]);
+          const [meetingsData, setMeetingsData] = useState([]);
+
+          // 取得 window 中的 Firebase 實例
+          const fb = window.firebaseServices;
+
+          useEffect(() => {
+            if (!fb.auth) return;
+            const unsubscribe = fb.onAuthStateChanged(fb.auth, (currentUser) => {
+              setUser(currentUser);
+              if (currentUser) {
+                setIsLoggingIn(false);
+              }
+            });
+            return () => unsubscribe();
+          }, []);
+
+          useEffect(() => {
+            if (!user || !fb.db) return;
+            
+            const meetingsRef = fb.collection(fb.db, 'artifacts', fb.appId, 'users', user.uid, 'meetings');
+            const tasksRef = fb.collection(fb.db, 'artifacts', fb.appId, 'users', user.uid, 'tasks');
+            const employeesRef = fb.collection(fb.db, 'artifacts', fb.appId, 'users', user.uid, 'employees');
+            const entitiesRef = fb.collection(fb.db, 'artifacts', fb.appId, 'users', user.uid, 'entities');
+
+            const unsubMeetings = fb.onSnapshot(meetingsRef, (snap) => {
+              setMeetingsData(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+            }, (error) => console.error("Meetings 監聽錯誤", error));
+
+            const unsubTasks = fb.onSnapshot(tasksRef, (snap) => {
+              setTasks(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+            }, (error) => console.error("Tasks 監聽錯誤", error));
+
+            const unsubEmployees = fb.onSnapshot(employeesRef, (snap) => {
+              setEmployees(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+            }, (error) => console.error("Employees 監聽錯誤", error));
+
+            const unsubEntities = fb.onSnapshot(entitiesRef, (snap) => {
+              setEntities(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+            }, (error) => console.error("Entities 監聽錯誤", error));
+
+            return () => {
+              unsubMeetings(); unsubTasks(); unsubEmployees(); unsubEntities();
+            };
+          }, [user]);
+
+          const handleGoogleLogin = async () => {
+            setIsLoggingIn(true);
+            try {
+              await fb.signInAnonymously(fb.auth);
+            } catch (err) {
+              console.error("登入失敗", err);
+              setIsLoggingIn(false);
+              showNotification("系統安全登入失敗，請確認 Firebase 金鑰是否正確。");
+            }
+          };
+
+          const showNotification = (msg) => {
+            setNotification(msg);
+            setTimeout(() => setNotification(null), 3000);
+          };
+
+          const openGoogleMaps = (address) => {
+            if(address) window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`, '_blank');
+          };
+
+          const handleUpdateEntity = async (updatedEntity) => {
+            if (!user) return;
+            try {
+              const docRef = fb.doc(fb.db, 'artifacts', fb.appId, 'users', user.uid, 'entities', updatedEntity.id.toString());
+              await fb.setDoc(docRef, updatedEntity, { merge: true });
+            } catch (err) { console.error(err); }
+          };
+
+          const handleUpdateEmployee = async (updatedEmployee) => {
+            if (!user) return;
+            try {
+              const docRef = fb.doc(fb.db, 'artifacts', fb.appId, 'users', user.uid, 'employees', updatedEmployee.id.toString());
+              await fb.setDoc(docRef, updatedEmployee, { merge: true });
+            } catch (err) { console.error(err); }
+          };
+
+          const openScheduleModal = (mode, data = null) => {
+            setScheduleForm({
+              title: data?.title || '', date: data?.date || selectedDate,
+              startHour: data?.time ? data.time.substring(0, 2) : '14',
+              endHour: data?.time ? data.time.substring(8, 10) : '15',
+              type: data?.type || 'physical', address: data?.location || ''
+            });
+            setModalMeetingType(data?.type || 'physical');
+            setShowScheduleModal({ show: true, mode, data });
+          };
+
+          const openTaskModal = (mode, data = null) => {
+            setTaskForm({
+              title: data?.title || '', date: data?.date || selectedDate,
+              priority: data?.priority || 'medium', deadlineHour: data?.deadline || '全天'
+            });
+            setShowTaskModal({ show: true, mode, data });
+          };
+
+          const handleVoiceAddSchedule = () => {
+            if (voiceInputSchedule || !user) return;
+            setVoiceInputSchedule(true);
+            setTimeout(async () => {
+              setVoiceInputSchedule(false);
+              const newMeetingId = Date.now().toString();
+              const newMeeting = {
+                id: newMeetingId, title: '語音建立：與李總洽談合約', time: '15:00 - 16:00', date: selectedDate,
+                type: 'physical', location: '台北市信義區', transport: 'car', estimatedTime: 20, trafficStatus: 'normal'
+              };
+              await fb.setDoc(fb.doc(fb.db, 'artifacts', fb.appId, 'users', user.uid, 'meetings', newMeetingId), newMeeting);
+              showNotification("已透過語音成功安排行程並同步雲端");
+            }, 2500);
+          };
+
+          const handleVoiceAddTask = () => {
+            if (voiceInputTask || !user) return;
+            setVoiceInputTask(true);
+            setTimeout(async () => {
+              setVoiceInputTask(false);
+              const newTaskId = Date.now().toString();
+              const newTask = {
+                id: newTaskId, title: '語音建立：準備 Q3 財報', completed: false, priority: 'high', deadline: '18:00', date: selectedDate
+              };
+              await fb.setDoc(fb.doc(fb.db, 'artifacts', fb.appId, 'users', user.uid, 'tasks', newTaskId), newTask);
+              showNotification("已透過語音新增緊急待辦並同步雲端");
+            }, 2500);
+          };
+
+          const handleScheduleChange = (e) => setScheduleForm({ ...scheduleForm, [e.target.name]: e.target.value });
+          const handleTaskChange = (e) => setTaskForm({ ...taskForm, [e.target.name]: e.target.value });
+
+          const handleScheduleSubmit = async (e) => {
+            e.preventDefault();
+            if (!user) return;
+            const targetId = showScheduleModal.mode === 'add' ? Date.now().toString() : showScheduleModal.data.id.toString();
+            const newMeeting = {
+              id: targetId,
+              title: scheduleForm.title,
+              time: `${scheduleForm.startHour}:00 - ${scheduleForm.endHour}:00`,
+              date: scheduleForm.date, type: modalMeetingType,
+              link: modalMeetingType === 'online' ? 'https://meet.google.com/new' : undefined,
+              platform: modalMeetingType === 'online' ? 'Google Meet' : undefined,
+              location: modalMeetingType === 'physical' ? scheduleForm.address : undefined,
+              transport: showScheduleModal.mode === 'add' ? 'car' : showScheduleModal.data?.transport || 'car',
+              estimatedTime: showScheduleModal.mode === 'add' ? 25 : showScheduleModal.data?.estimatedTime || 25,
+              trafficStatus: showScheduleModal.mode === 'add' ? 'normal' : showScheduleModal.data?.trafficStatus || 'normal'
+            };
+
+            try {
+              await fb.setDoc(fb.doc(fb.db, 'artifacts', fb.appId, 'users', user.uid, 'meetings', targetId), newMeeting);
+              showNotification(showScheduleModal.mode === 'add' ? "日程已成功新增至雲端" : "行程變更已同步雲端生效");
+              setSelectedDate(scheduleForm.date);
+              setShowScheduleModal({ show: false, mode: 'add', data: null });
+            } catch(err) { showNotification("雲端寫入失敗"); }
+          };
+
+          const handleTaskSubmit = async (e) => {
+            e.preventDefault();
+            if (!user) return;
+            const targetId = showTaskModal.mode === 'add' ? Date.now().toString() : showTaskModal.data.id.toString();
+            const newTask = {
+              id: targetId,
+              title: taskForm.title,
+              completed: showTaskModal.mode === 'add' ? false : showTaskModal.data.completed,
+              priority: taskForm.priority,
+              deadline: taskForm.deadlineHour,
+              date: taskForm.date
+            };
+
+            try {
+              await fb.setDoc(fb.doc(fb.db, 'artifacts', fb.appId, 'users', user.uid, 'tasks', targetId), newTask);
+              showNotification(showTaskModal.mode === 'add' ? "已新增待辦並同步雲端" : "待辦變更已同步雲端生效");
+              setSelectedDate(taskForm.date);
+              setShowTaskModal({ show: false, mode: 'add', data: null });
+            } catch(err) { showNotification("雲端寫入失敗"); }
+          };
+
+          const promptDeleteSchedule = (m) => { setDeleteConfirm({ isOpen: true, type: 'schedule', id: m.id, title: m.title }); };
+          const promptDeleteTask = (t, e) => { e.stopPropagation(); setDeleteConfirm({ isOpen: true, type: 'task', id: t.id, title: t.title }); };
+          const promptDeleteStrategy = (entity, e) => { e.stopPropagation(); setDeleteConfirm({ isOpen: true, type: 'strategy', id: entity.id, title: entity.title || entity.name }); };
+          const promptDeleteEmployee = (emp, e) => { e.stopPropagation(); setDeleteConfirm({ isOpen: true, type: 'employee', id: emp.id, title: emp.name }); };
+
+          const executeDelete = async () => {
+            if (!user) return;
+            try {
+              if (deleteConfirm.type === 'schedule') {
+                await fb.deleteDoc(fb.doc(fb.db, 'artifacts', fb.appId, 'users', user.uid, 'meetings', deleteConfirm.id.toString()));
+                showNotification("行程已安全刪除");
+              } else if (deleteConfirm.type === 'task') {
+                await fb.deleteDoc(fb.doc(fb.db, 'artifacts', fb.appId, 'users', user.uid, 'tasks', deleteConfirm.id.toString()));
+                showNotification("待辦事項已安全刪除");
+              } else if (deleteConfirm.type === 'strategy') {
+                await fb.deleteDoc(fb.doc(fb.db, 'artifacts', fb.appId, 'users', user.uid, 'entities', deleteConfirm.id.toString()));
+                showNotification("戰略資產已從雲端安全刪除");
+              } else if (deleteConfirm.type === 'employee') {
+                await fb.deleteDoc(fb.doc(fb.db, 'artifacts', fb.appId, 'users', user.uid, 'employees', deleteConfirm.id.toString()));
+                showNotification("團隊成員資料已安全移除");
+              }
+            } catch(err) { showNotification("刪除失敗，請稍後重試"); }
+            setDeleteConfirm({ isOpen: false, type: '', id: null, title: '' });
+          };
+
+          const handleTaskToggle = async (id) => {
+            if (!user) return;
+            const targetTask = tasks.find(t => t.id === id);
+            if (targetTask) {
+              try {
+                const docRef = fb.doc(fb.db, 'artifacts', fb.appId, 'users', user.uid, 'tasks', id.toString());
+                await fb.setDoc(docRef, { ...targetTask, completed: !targetTask.completed }, { merge: true });
+              } catch(err) {}
+            }
+          };
+
+          const handleAddStrategy = async (e) => {
+            e.preventDefault();
+            if (!user) return;
+            const fd = new FormData(e.target);
+            const newId = Date.now().toString();
+            const newE = {
+              id: newId,
+              type: fd.get('type'), title: fd.get('title'), name: fd.get('title'),
+              company: fd.get('company'), poc: fd.get('poc'), background: fd.get('background'),
+              stage: '初期建檔與評估', strategyAnalysis: '',
+              status: '新建立', meetings: [], files: [], driveLink: 'https://drive.google.com/drive/folders/1da9z5BR14cEbhVgXp2rG7ccjQDvsVGlN?usp=sharing'
+            };
+            try {
+              await fb.setDoc(fb.doc(fb.db, 'artifacts', fb.appId, 'users', user.uid, 'entities', newId), newE);
+              setShowAddStrategyModal(false);
+              showNotification("戰略卡片已成功建立並同步至雲端資料庫");
+            } catch(err) {}
+          };
+
+          const handleAddEmployee = async (e) => {
+            e.preventDefault();
+            if (!user) return;
+            const fd = new FormData(e.target);
+            const newId = Date.now().toString();
+            const newEmp = {
+              id: newId,
+              name: fd.get('name'),
+              title: fd.get('title'),
+              projects: [],
+              lastSync: '剛剛',
+              note: ''
+            };
+            try {
+              await fb.setDoc(fb.doc(fb.db, 'artifacts', fb.appId, 'users', user.uid, 'employees', newId), newEmp);
+              setShowAddEmployeeModal(false);
+              showNotification(`已將 ${newEmp.name} 資料同步至雲端管理庫`);
+            } catch (err) {}
+          };
+
+          const priorityStyles = {
+            high: { bg: 'bg-red-500/10', border: 'border-red-500/30', dot: 'bg-red-500', text: 'text-red-400', label: '三級 - 緊急' },
+            medium: { bg: 'bg-yellow-500/10', border: 'border-yellow-500/30', dot: 'bg-yellow-500', text: 'text-yellow-400', label: '二級 - 重要' },
+            low: { bg: 'bg-emerald-500/10', border: 'border-emerald-500/30', dot: 'bg-emerald-500', text: 'text-emerald-400', label: '一級 - 常規' }
+          };
+
+          const displayedTasks = useMemo(() => {
+            let filtered = tasks.filter(t => taskViewMode === 'list' ? t.date === '2026-03-09' : t.date === selectedDate);
+            if (taskSortMode === 'priority') {
+              const pMap = { high: 1, medium: 2, low: 3 };
+              return filtered.sort((a, b) => {
+                if (pMap[a.priority] !== pMap[b.priority]) return pMap[a.priority] - pMap[b.priority];
+                const dateA = a.date || '9999-99-99';
+                const dateB = b.date || '9999-99-99';
+                if (dateA !== dateB) return dateA.localeCompare(dateB);
+                return (a.deadline === '全天' ? '99:99' : a.deadline).localeCompare(b.deadline === '全天' ? '99:99' : b.deadline);
+              });
+            } else {
+              return filtered.sort((a, b) => {
+                const dateA = a.date || '9999-99-99';
+                const dateB = b.date || '9999-99-99';
+                if (dateA !== dateB) return dateA.localeCompare(dateB);
+                return (a.deadline === '全天' ? '99:99' : a.deadline).localeCompare(b.deadline === '全天' ? '99:99' : b.deadline);
+              });
+            }
+          }, [tasks, taskSortMode, taskViewMode, selectedDate]);
+
+          const displayedMeetings = useMemo(() => {
+            let filtered = meetingsData.filter(m => scheduleViewMode === 'list' ? m.date === '2026-03-09' : m.date === selectedDate);
+            return filtered.sort((a, b) => {
+              const dateA = a.date || '9999-99-99';
+              const dateB = b.date || '9999-99-99';
+              if (dateA !== dateB) return dateA.localeCompare(dateB);
+              return (a.time || '').localeCompare(b.time || '');
+            });
+          }, [meetingsData, scheduleViewMode, selectedDate]);
+
+          if (!user) {
+            return (
+              <div className="flex flex-col h-screen bg-[#0f172a] font-sans text-slate-100 max-w-md mx-auto shadow-2xl overflow-hidden border-x border-white/5 items-center justify-center relative p-8">
+                <div className="absolute top-[-100px] right-[-100px] w-64 h-64 bg-blue-600/20 rounded-full blur-3xl"></div>
+                <div className="absolute bottom-[-100px] left-[-100px] w-64 h-64 bg-purple-600/20 rounded-full blur-3xl"></div>
+                <div className="relative z-10 flex flex-col items-center w-full animate-in fade-in zoom-in duration-700">
+                  <div className="w-24 h-24 bg-gradient-to-br from-blue-600 to-indigo-800 rounded-[2.5rem] flex items-center justify-center shadow-[0_20px_50px_rgba(37,99,235,0.4)] mb-8 ring-1 ring-white/10">
+                    <Icon name="ShieldCheck" size={48} className="text-white" />
+                  </div>
+                  <h1 className="text-3xl font-bold text-white mb-3">AI 雲端秘書</h1>
+                  <p className="text-white/50 text-sm mb-12 text-center tracking-widest uppercase">您的專屬戰略顧問與行政管家</p>
+                  <button
+                    onClick={handleGoogleLogin} disabled={isLoggingIn}
+                    className="w-full bg-white text-slate-800 font-bold py-4 rounded-[1.5rem] flex items-center justify-center gap-3 shadow-xl hover:bg-slate-50 transition-all active:scale-95 disabled:opacity-50 disabled:scale-100"
+                  >
+                    {isLoggingIn ? <div className="w-5 h-5 border-2 border-slate-800/30 border-t-slate-800 rounded-full animate-spin"></div> : (
+                      <svg className="w-5 h-5" viewBox="0 0 24 24"><path fill="currentColor" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" /><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" /><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" /><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" /></svg>
+                    )}
+                    {isLoggingIn ? '正在安全連線中...' : '連接 Firebase 雲端引擎'}
+                  </button>
+                  <p className="text-white/20 text-[10px] mt-8 text-center leading-relaxed px-4">請先確認原始碼中已填寫正確的 Firebase 金鑰 <br/>否則將無法登入系統。</p>
+                </div>
+              </div>
+            );
+          }
+
+          const renderDashboard = () => {
+            const todayMeetings = meetingsData.filter(m => m.date === '2026-03-09');
+            const urgentTasks = tasks.filter(t => t.priority === 'high' && !t.completed);
+
+            return (
+              <div className="p-5 space-y-6 animate-in fade-in duration-700 pb-8">
+                <div className="bg-gradient-to-br from-[#1e40af] to-[#0f172a] p-6 rounded-[2.5rem] shadow-2xl relative overflow-hidden border border-white/5">
+                  <div className="relative z-10">
+                    <h2 className="text-white text-2xl font-bold">午安，總裁</h2>
+                    <p className="text-blue-200/80 text-xs mt-1">今天是 2026年3月9日，您的專屬雲端摘要已就緒。</p>
+                  </div>
+                  <Icon name="Sparkles" className="absolute bottom-4 right-4 text-white/10" size={80} />
+                </div>
+
+                <div className="space-y-4">
+                   <div className="bg-[#1e293b] p-5 rounded-[2rem] border border-white/5 shadow-xl cursor-pointer active:scale-[0.98] transition-all" onClick={() => setActiveTab('schedule')}>
+                      <h3 className="text-white font-bold text-sm mb-4 flex items-center gap-2"><Icon name="Calendar" size={16} className="text-blue-400"/> 今日日程</h3>
+                      {todayMeetings.length > 0 ? (
+                        <div className="space-y-3">
+                          {todayMeetings.map(m => (
+                            <div key={m.id} className="flex gap-3 items-center bg-white/5 p-3 rounded-2xl border border-white/5">
+                              <div className={`w-1.5 h-8 rounded-full ${m.type === 'online' ? 'bg-amber-500' : 'bg-blue-500'}`}></div>
+                              <div className="flex-1 min-w-0">
+                                 <p className="text-white text-xs font-bold truncate">{m.title}</p>
+                                 <p className="text-white/40 text-[10px] font-mono mt-0.5">{m.time}</p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : <p className="text-white/40 text-xs">今日無安排行程。</p>}
+                   </div>
+
+                   <div className="bg-[#1e293b] p-5 rounded-[2rem] border border-white/5 shadow-xl cursor-pointer active:scale-[0.98] transition-all" onClick={() => setActiveTab('tasks')}>
+                      <h3 className="text-white font-bold text-sm mb-4 flex items-center gap-2"><Icon name="AlertCircle" size={16} className="text-red-500"/> 緊急待辦</h3>
+                      {urgentTasks.length > 0 ? (
+                        <div className="space-y-3">
+                          {urgentTasks.map(t => (
+                            <div key={t.id} className="flex gap-3 items-center bg-red-500/10 p-3 rounded-2xl border border-red-500/20">
+                              <div className="w-1.5 h-1.5 bg-red-500 rounded-full animate-pulse shrink-0"></div>
+                              <div className="flex-1 min-w-0">
+                                 <p className="text-white text-xs font-bold truncate">{t.title}</p>
+                              </div>
+                              <span className="text-red-400 text-[10px] font-mono shrink-0">{t.deadline}</span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : <p className="text-white/40 text-xs">太棒了，目前沒有緊急事項。</p>}
+                   </div>
+                </div>
+
+                <div className="grid grid-cols-4 gap-4 px-2 pt-2">
+                  {[
+                    { icon: 'Calendar', label: '日程', tab: 'schedule', color: 'bg-blue-600' },
+                    { icon: 'ListChecks', label: '待辦', tab: 'tasks', color: 'bg-emerald-600' },
+                    { icon: 'TrendingUp', label: '戰略', tab: 'strategy', color: 'bg-purple-600' },
+                    { icon: 'Users', label: '團隊', tab: 'employees', color: 'bg-orange-600' }
+                  ].map((item, idx) => (
+                    <button key={idx} onClick={() => setActiveTab(item.tab)} className="flex flex-col items-center gap-2">
+                      <div className={`${item.color} w-14 h-14 rounded-2xl flex items-center justify-center text-white shadow-xl active:scale-90 transition-all`}><Icon name={item.icon} size={20}/></div>
+                      <span className="text-white/40 text-[10px] font-bold">{item.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          };
+
+          const renderScheduleView = () => (
+            <div className="p-5 space-y-6 animate-in fade-in duration-500 pb-24 relative min-h-full flex flex-col">
+              <div className="flex justify-between items-center px-2">
+                <h2 className="text-white text-xl font-bold">行程安排</h2>
+                <button onClick={() => openScheduleModal('add')} className="bg-blue-600/20 text-blue-400 p-2.5 rounded-xl border border-blue-500/30 active:scale-95 transition-all hover:bg-blue-600/30"><Icon name="Plus" size={20}/></button>
+              </div>
+
+              <div className="flex items-center bg-[#0f172a] rounded-xl border border-white/10 p-1 mx-2">
+                <button onClick={()=>setScheduleViewMode('list')} className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${scheduleViewMode==='list'?'bg-[#1e293b] text-white shadow':'text-white/40'}`}>列表顯示</button>
+                <button onClick={()=>setScheduleViewMode('month')} className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${scheduleViewMode==='month'?'bg-[#1e293b] text-white shadow':'text-white/40'}`}>月份月曆</button>
+              </div>
+
+              {scheduleViewMode === 'month' && <MonthlyCalendar selectedDate={selectedDate} onSelectDate={setSelectedDate} items={meetingsData} />}
+
+              <div className="space-y-5 flex-1 overflow-y-auto">
+                {scheduleViewMode === 'list' && (
+                   <p className="text-blue-400 text-[10px] font-bold uppercase tracking-widest px-2 mt-2 -mb-2">今日排程 (2026-03-09)</p>
+                )}
+                {displayedMeetings.length === 0 ? (
+                   <p className="text-center text-white/30 text-xs py-10">該日期無安排行程</p>
+                ) : displayedMeetings.map(m => (
+                  <div key={m.id} className="bg-[#1e293b] rounded-[2.5rem] border border-white/5 shadow-xl p-6">
+                    <div className="flex justify-between items-start mb-4">
+                       <span className={`text-[10px] font-bold px-3 py-1 rounded-full uppercase ${m.type === 'online' ? 'bg-amber-500 text-white shadow-lg' : 'bg-slate-600 text-white'}`}>
+                         {m.type === 'online' ? '線上會議' : '實體會議'}
+                       </span>
+                       <div className="flex gap-2">
+                         <button onClick={() => openScheduleModal('edit', m)} className="text-white/30 hover:text-blue-400 p-1 transition-colors"><Icon name="Edit3" size={18}/></button>
+                         <button onClick={() => promptDeleteSchedule(m)} className="text-white/30 hover:text-red-400 p-1 transition-colors"><Icon name="Trash2" size={18}/></button>
+                       </div>
+                    </div>
+                    <h4 className="text-white font-bold text-lg mb-3">{m.title}</h4>
+                    <div className="flex items-center gap-2 text-white/40 text-xs font-mono mb-4 bg-white/5 px-3 py-1.5 rounded-lg w-max"><Icon name="Clock" size={12} className={m.type === 'online' ? "text-amber-400" : "text-blue-400"}/> {m.date} | {m.time}</div>
+                    
+                    {m.type === 'physical' && (
+                      <div className="space-y-4">
+                        <div onClick={()=>openGoogleMaps(m.location)} className="bg-white/5 p-4 rounded-2xl border border-white/5 cursor-pointer flex flex-col gap-2 hover:bg-white/10 transition-colors">
+                           <div className="flex items-center gap-2 text-blue-400"><Icon name="MapPin" size={16}/> <span className="text-[10px] font-bold uppercase tracking-widest">會議地點</span></div>
+                           <p className="text-white/90 text-sm">{m.location}</p>
+                        </div>
+                        <button onClick={()=>openGoogleMaps(m.location)} className="w-full bg-blue-600 hover:bg-blue-500 text-white py-4 rounded-2xl text-sm font-bold flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-all"><Icon name="Navigation" size={18} /> 開始導航</button>
+                      </div>
+                    )}
+                    {m.type === 'online' && (
+                      <button onClick={()=>window.open(m.link)} className="w-full bg-amber-500 hover:bg-amber-600 text-white py-4 rounded-2xl text-sm font-bold flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-all border border-amber-400"><Icon name="Video" size={18} /> 進入線上會議室</button>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="absolute bottom-[20px] left-0 right-0 px-5 z-40">
+                <div className="bg-[#1e293b] p-3 rounded-[2rem] border border-white/5 flex items-center gap-3 shadow-2xl">
+                  <div className="flex-1 bg-[#0f172a] rounded-[1.5rem] px-4 py-3 text-sm text-white/40 flex items-center border border-white/5">
+                    {voiceInputSchedule ? (
+                      <div className="flex items-center gap-2">
+                        <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
+                        <span className="text-red-400">聆聽中...「幫我安排明天三點開會」</span>
+                      </div>
+                    ) : "點擊麥克風用語音安排行程..."}
+                  </div>
+                  <button 
+                    onClick={handleVoiceAddSchedule}
+                    className={`w-12 h-12 rounded-[1.5rem] flex items-center justify-center transition-all shadow-lg shrink-0 ${voiceInputSchedule ? 'bg-red-500 text-white shadow-red-900/40 animate-pulse' : 'bg-blue-600 text-white shadow-blue-900/40 active:scale-95'}`}
+                  >
+                    {voiceInputSchedule ? <Icon name="MicOff" size={20} /> : <Icon name="Mic" size={20} />}
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+
+          const renderTaskView = () => (
+            <div className="p-5 space-y-6 animate-in fade-in duration-500 pb-8 flex flex-col min-h-full relative">
+              <div className="flex items-center justify-between px-2">
+                <h2 className="text-white text-xl font-bold">待辦事項</h2>
+                <div className="flex items-center gap-2">
+                  <button onClick={() => setTaskSortMode(taskSortMode === 'priority' ? 'time' : 'priority')} className="bg-white/5 px-3 py-2 rounded-xl text-blue-400 border border-white/5 text-[10px] font-bold flex items-center gap-2 hover:bg-white/10 transition-colors">
+                    <Icon name="ArrowUpDown" size={14} /> {taskSortMode === 'priority' ? '優先級' : '時間'}
+                  </button>
+                  <button onClick={() => openTaskModal('add')} className="bg-blue-600/20 text-blue-400 p-2 rounded-xl border border-blue-500/30 active:scale-95 transition-all hover:bg-blue-600/30">
+                    <Icon name="Plus" size={16} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center bg-[#0f172a] rounded-xl border border-white/10 p-1 mx-2">
+                <button onClick={()=>setTaskViewMode('list')} className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${taskViewMode==='list'?'bg-[#1e293b] text-white shadow':'text-white/40'}`}>列表顯示</button>
+                <button onClick={()=>setTaskViewMode('month')} className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${taskViewMode==='month'?'bg-[#1e293b] text-white shadow':'text-white/40'}`}>月份安排</button>
+              </div>
+
+              {taskViewMode === 'month' && <MonthlyCalendar selectedDate={selectedDate} onSelectDate={setSelectedDate} items={tasks} />}
+
+              <div className="space-y-3 flex-1 overflow-y-auto pb-24">
+                {taskViewMode === 'list' && (
+                   <p className="text-blue-400 text-[10px] font-bold uppercase tracking-widest px-2 mt-2 -mb-1">今日待辦 (2026-03-09)</p>
+                )}
+                {displayedTasks.length === 0 ? (
+                   <p className="text-center text-white/30 text-xs py-10">該日期尚無待辦事項</p>
+                ) : displayedTasks.map(task => (
+                    <div key={task.id} className={`rounded-[2rem] border p-4 transition-all flex items-center gap-4 cursor-pointer active:scale-[0.98] ${task.completed ? 'opacity-40 bg-white/5 border-transparent' : `${priorityStyles[task.priority].bg} ${priorityStyles[task.priority].border}`}`} onClick={() => handleTaskToggle(task.id)}>
+                        <div className={`w-6 h-6 rounded-xl border-2 flex items-center justify-center shrink-0 transition-colors ${task.completed ? 'bg-emerald-500 border-emerald-500' : 'border-white/20'}`}>
+                          {task.completed && <Icon name="CheckCircle2" size={14} className="text-[#0f172a]"/>}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className={`text-sm font-bold truncate ${task.completed ? 'line-through text-white/50' : 'text-white'}`}>{task.title}</p>
+                          <p className={`text-[9px] mt-1 font-bold uppercase ${priorityStyles[task.priority].text}`}>{priorityStyles[task.priority].label} • {task.date} {task.deadline}</p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                           <button onClick={(e) => { e.stopPropagation(); openTaskModal('edit', task); }} className="text-white/30 hover:text-blue-400 p-2 transition-colors"><Icon name="Edit3" size={16}/></button>
+                           <button onClick={(e) => promptDeleteTask(task, e)} className="text-white/30 hover:text-red-400 p-2 transition-colors"><Icon name="Trash2" size={16}/></button>
+                        </div>
+                    </div>
+                ))}
+              </div>
+
+              <div className="absolute bottom-[20px] left-0 right-0 px-5 z-40">
+                <div className="bg-[#1e293b] p-3 rounded-[2rem] border border-white/5 flex items-center gap-3 shadow-2xl">
+                  <div className="flex-1 bg-[#0f172a] rounded-[1.5rem] px-4 py-3 text-sm text-white/40 flex items-center border border-white/5">
+                    {voiceInputTask ? (
+                      <div className="flex items-center gap-2">
+                        <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
+                        <span className="text-red-400">聆聽中...「新增三級待辦...」</span>
+                      </div>
+                    ) : "點擊麥克風用語音交辦事項..."}
+                  </div>
+                  <button 
+                    onClick={handleVoiceAddTask}
+                    className={`w-12 h-12 rounded-[1.5rem] flex items-center justify-center transition-all shadow-lg shrink-0 ${voiceInputTask ? 'bg-red-500 text-white shadow-red-900/40 animate-pulse' : 'bg-blue-600 text-white shadow-blue-900/40 active:scale-95'}`}
+                  >
+                    {voiceInputTask ? <Icon name="MicOff" size={20} /> : <Icon name="Mic" size={20} />}
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+
+          const renderStrategyView = () => (
+            <div className="p-5 space-y-6 animate-in fade-in duration-500 pb-8">
+              <div className="flex justify-between items-center px-2">
+                <h2 className="text-white text-xl font-bold">戰略資產中心</h2>
+                <button onClick={() => setShowAddStrategyModal(true)} className="bg-blue-600 hover:bg-blue-500 text-white p-2.5 rounded-xl shadow-lg active:scale-95 transition-all flex items-center gap-1">
+                  <Icon name="Plus" size={16} /> <span className="text-[10px] font-bold pr-1">新增戰略</span>
+                </button>
+              </div>
+              <div className="grid grid-cols-1 gap-4">
+                {entities.map(entity => (
+                  <div key={entity.id} onClick={() => setSelectedEntity(entity)} className="bg-[#1e293b] p-6 rounded-[2.5rem] border border-white/5 shadow-xl hover:border-blue-500/30 transition-all cursor-pointer group relative overflow-hidden">
+                    <div className="flex justify-between items-start mb-4 relative z-10">
+                       <div className={`p-3 rounded-2xl shadow-inner ${entity.type === 'project' ? 'bg-purple-500/10 text-purple-400' : 'bg-blue-500/10 text-blue-400'}`}>
+                          <Icon name={entity.type === 'project' ? "Layers" : "UserPlus"} size={24}/>
+                       </div>
+                       <div className="flex items-center gap-2">
+                         <button onClick={(e) => promptDeleteStrategy(entity, e)} className="p-2 bg-white/5 rounded-xl hover:bg-red-500/20 text-white/40 hover:text-red-400 transition-colors"><Icon name="Trash2" size={16} /></button>
+                         <div className="p-2 bg-white/5 rounded-xl group-hover:bg-white/10 transition-colors"><Icon name="ChevronRight" size={16} className="text-white/40 group-hover:text-white" /></div>
+                       </div>
+                    </div>
+                    <div className="relative z-10">
+                       <h3 className="text-white font-bold text-lg">{entity.title || entity.name}</h3>
+                       <p className="text-white/40 text-[10px] mt-1.5 font-medium tracking-tighter flex items-center gap-1"><Icon name="Globe" size={10}/> {entity.company} • {entity.poc}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+
+          const renderEmployeeView = () => (
+            <div className="p-5 space-y-6 animate-in fade-in duration-500 pb-8">
+              <div className="flex justify-between items-center px-2">
+                <h2 className="text-white text-xl font-bold">團隊管理中心</h2>
+                <button onClick={() => setShowAddEmployeeModal(true)} className="bg-blue-600/20 text-blue-400 p-2.5 rounded-xl border border-blue-500/30 active:scale-95 transition-all hover:bg-blue-600/30"><Icon name="Plus" size={20}/></button>
+              </div>
+              <div className="space-y-5">
+                {employees.map((emp) => (
+                  <div key={emp.id} onClick={() => setSelectedEmployee(emp)} className="bg-[#1e293b] p-5 rounded-[2.5rem] border border-white/5 shadow-xl cursor-pointer hover:border-blue-500/30 transition-all group relative overflow-hidden">
+                    <div className="flex justify-between items-center mb-2">
+                      <div className="flex items-center gap-4">
+                        <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-blue-600 flex items-center justify-center text-white font-bold text-lg shadow-lg shrink-0">{emp.name[0]}</div>
+                        <div className="min-w-0">
+                          <h4 className="text-white font-bold text-sm truncate">{emp.name}</h4>
+                          <p className="text-blue-400 text-[10px] mt-1">{emp.title}</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button onClick={(e) => promptDeleteEmployee(emp, e)} className="text-white/30 hover:text-red-400 p-2 transition-colors"><Icon name="Trash2" size={16} /></button>
+                        <Icon name="ChevronRight" size={16} className="text-white/40 group-hover:text-white" />
+                      </div>
+                    </div>
+                    <div className="mt-4 pt-4 border-t border-white/5 flex gap-2">
+                       <span className="text-[10px] bg-white/5 text-white/60 px-2 py-1 rounded-md">{(emp.projects || []).length} 個負責專案</span>
+                       {emp.note && <span className="text-[10px] bg-emerald-500/10 text-emerald-400 px-2 py-1 rounded-md">有備註紀錄</span>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+
+          return (
+            <div className="flex flex-col h-screen bg-[#0f172a] font-sans text-slate-100 max-w-md mx-auto shadow-2xl overflow-hidden border-x border-white/5 relative">
+              
+              {notification && (
+                <div className="fixed top-6 left-1/2 -translate-x-1/2 z-[300] w-[90%] max-w-sm bg-blue-600 border border-white/20 p-4 rounded-3xl shadow-[0_20px_40px_rgba(37,99,235,0.4)] flex items-center gap-3 animate-in slide-in-from-top duration-500">
+                  <Icon name="Sparkles" className="text-white animate-pulse shrink-0" size={20}/><p className="text-white text-xs font-bold leading-relaxed">{notification}</p>
+                </div>
+              )}
+
+              {deleteConfirm.isOpen && (
+                <div className="fixed inset-0 z-[400] bg-[#0f172a]/80 backdrop-blur-md flex items-center justify-center p-6 animate-in fade-in">
+                  <div className="bg-[#1e293b] w-full max-w-sm rounded-[2rem] border border-white/10 p-6 shadow-2xl text-center">
+                    <div className="w-16 h-16 bg-red-500/10 text-red-500 rounded-full flex items-center justify-center mx-auto mb-4">
+                      <Icon name="Trash2" size={32} />
+                    </div>
+                    <h3 className="text-white font-bold text-lg mb-2">確認刪除</h3>
+                    <p className="text-white/60 text-sm mb-6 leading-relaxed">您確定要刪除「<span className="text-white font-bold">{deleteConfirm.title}</span>」嗎？此操作將永久從雲端移除資料。</p>
+                    <div className="flex gap-3">
+                      <button onClick={() => setDeleteConfirm({ isOpen: false, type: '', id: null, title: '' })} className="flex-1 bg-white/5 hover:bg-white/10 text-white font-bold py-3 rounded-xl transition-all">取消保留</button>
+                      <button onClick={executeDelete} className="flex-1 bg-red-500 hover:bg-red-600 text-white font-bold py-3 rounded-xl shadow-lg shadow-red-900/40 transition-all">確認刪除</button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {showScheduleModal.show && (
+                <div className="fixed inset-0 z-[250] bg-[#0f172a]/80 backdrop-blur-md flex items-center justify-center p-6 animate-in fade-in">
+                  <div className="bg-[#1e293b] w-full max-w-sm rounded-[2.5rem] border border-white/10 p-6 shadow-2xl">
+                    <div className="flex justify-between items-center mb-6"><h3 className="text-white font-bold text-lg">{showScheduleModal.mode === 'add' ? '新增日程' : '編輯行程'}</h3><button onClick={() => setShowScheduleModal({show:false, mode:'add', data:null})} className="text-white/40 hover:text-white"><Icon name="X" size={20}/></button></div>
+                    <form key={showScheduleModal.data?.id || 'new'} className="space-y-4" onSubmit={handleScheduleSubmit}>
+                      <div>
+                        <label className="text-white/40 text-[10px] font-bold uppercase tracking-widest mb-1.5 flex items-center justify-between">
+                          <span>標題</span>
+                          <button type="button" onClick={() => { setVoiceInputSchedule(true); setTimeout(() => { setScheduleForm({...scheduleForm, title: '與李總洽談合約'}); setVoiceInputSchedule(false); showNotification("語音辨識成功"); }, 1500); }} className="text-blue-400 flex items-center gap-1 hover:text-blue-300 transition-colors"><Icon name="Mic" size={12}/> 語音輸入</button>
+                        </label>
+                        <div className="relative">
+                          <input name="title" value={scheduleForm.title} onChange={handleScheduleChange} required placeholder="會議標題" className="w-full bg-[#0f172a] border border-white/5 rounded-2xl p-4 pr-12 text-sm text-white outline-none focus:border-blue-500 transition-colors" />
+                          {voiceInputSchedule && <div className="absolute right-4 top-1/2 -translate-y-1/2 w-2 h-2 bg-red-500 rounded-full animate-pulse"></div>}
+                        </div>
+                      </div>
+                      <div>
+                        <label className="text-white/40 text-[10px] font-bold uppercase tracking-widest mb-1.5 block">日期</label>
+                        <div className="relative w-full bg-[#0f172a] border border-white/5 rounded-2xl p-4 text-sm text-white focus-within:border-blue-500 flex items-center justify-between overflow-hidden cursor-pointer transition-colors hover:border-white/10">
+                          <span className="font-mono">{scheduleForm.date}</span>
+                          <Icon name="CalendarDays" size={18} className="text-blue-400" />
+                          <input type="date" name="date" value={scheduleForm.date} onChange={handleScheduleChange} onClick={(e) => { try { e.target.showPicker(); } catch(err) {} }} required style={{ colorScheme: 'dark' }} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:cursor-pointer" />
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-4">
+                        <div>
+                          <label className="text-white/40 text-[10px] font-bold uppercase tracking-widest mb-1.5 block">起始時間</label>
+                          <select name="startHour" value={scheduleForm.startHour} onChange={handleScheduleChange} className="w-full bg-[#0f172a] border border-white/5 rounded-2xl p-4 text-sm text-white outline-none appearance-none focus:border-blue-500">
+                            {Array.from({length: 24}).map((_, i) => <option key={i} value={i<10?`0${i}`:i}>{i<10?`0${i}`:i}:00</option>)}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="text-white/40 text-[10px] font-bold uppercase tracking-widest mb-1.5 block">結束時間</label>
+                          <select name="endHour" value={scheduleForm.endHour} onChange={handleScheduleChange} className="w-full bg-[#0f172a] border border-white/5 rounded-2xl p-4 text-sm text-white outline-none appearance-none focus:border-blue-500">
+                            {Array.from({length: 24}).map((_, i) => <option key={i} value={i<10?`0${i}`:i}>{i<10?`0${i}`:i}:00</option>)}
+                          </select>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="text-white/40 text-[10px] font-bold uppercase tracking-widest mb-1.5 block">會議類型</label>
+                        <select name="type" value={modalMeetingType} onChange={(e) => { setModalMeetingType(e.target.value); handleScheduleChange(e); }} className="w-full bg-[#0f172a] border border-white/5 rounded-2xl p-4 text-sm text-white outline-none appearance-none focus:border-blue-500">
+                          <option value="online">線上會議 (Google Meet)</option><option value="physical">實體會議</option>
+                        </select>
+                      </div>
+                      {modalMeetingType === 'physical' && (
+                        <div className="animate-in fade-in">
+                          <label className="text-white/40 text-[10px] font-bold uppercase tracking-widest mb-1.5 block">會議地址</label>
+                          <input name="address" value={scheduleForm.address} onChange={handleScheduleChange} required placeholder="輸入目的地地址..." className="w-full bg-[#0f172a] border border-white/5 rounded-2xl p-4 text-sm text-white outline-none focus:border-blue-500 transition-colors" />
+                        </div>
+                      )}
+                      <button type="submit" className="w-full bg-blue-600 text-white font-bold py-4 rounded-2xl mt-4 shadow-xl active:scale-[0.98] transition-all">{showScheduleModal.mode === 'add' ? '確認新增' : '儲存變更'}</button>
+                    </form>
+                  </div>
+                </div>
+              )}
+
+              {showTaskModal.show && (
+                <div className="fixed inset-0 z-[250] bg-[#0f172a]/80 backdrop-blur-md flex items-center justify-center p-6 animate-in fade-in">
+                  <div className="bg-[#1e293b] w-full max-w-sm rounded-[2.5rem] border border-white/10 p-6 shadow-2xl">
+                    <div className="flex justify-between items-center mb-6"><h3 className="text-white font-bold text-lg">{showTaskModal.mode === 'add' ? '新增待辦事項' : '編輯待辦事項'}</h3><button onClick={() => setShowTaskModal({show:false, mode:'add', data:null})} className="text-white/40 hover:text-white"><Icon name="X" size={20}/></button></div>
+                    <form key={showTaskModal.data?.id || 'new'} className="space-y-4" onSubmit={handleTaskSubmit}>
+                      <div>
+                        <label className="text-white/40 text-[10px] font-bold uppercase tracking-widest mb-1.5 flex items-center justify-between">
+                          <span>標題</span>
+                          <button type="button" onClick={() => { setVoiceInputTask(true); setTimeout(() => { setTaskForm({...taskForm, title: '準備 Q3 財報'}); setVoiceInputTask(false); showNotification("語音辨識成功"); }, 1500); }} className="text-emerald-400 flex items-center gap-1 hover:text-emerald-300 transition-colors"><Icon name="Mic" size={12}/> 語音輸入</button>
+                        </label>
+                        <div className="relative">
+                          <input name="title" value={taskForm.title} onChange={handleTaskChange} required placeholder="例如：審核 Q3 財報..." className="w-full bg-[#0f172a] border border-white/5 rounded-2xl p-4 pr-12 text-sm text-white outline-none focus:border-blue-500 transition-colors" />
+                          {voiceInputTask && <div className="absolute right-4 top-1/2 -translate-y-1/2 w-2 h-2 bg-red-500 rounded-full animate-pulse"></div>}
+                        </div>
+                      </div>
+                      <div>
+                        <label className="text-white/40 text-[10px] font-bold uppercase tracking-widest mb-1.5 block">日期</label>
+                        <div className="relative w-full bg-[#0f172a] border border-white/5 rounded-2xl p-4 text-sm text-white focus-within:border-blue-500 flex items-center justify-between overflow-hidden cursor-pointer transition-colors hover:border-white/10">
+                          <span className="font-mono">{taskForm.date}</span>
+                          <Icon name="CalendarDays" size={18} className="text-emerald-400" />
+                          <input type="date" name="date" value={taskForm.date} onChange={handleTaskChange} onClick={(e) => { try { e.target.showPicker(); } catch(err) {} }} required style={{ colorScheme: 'dark' }} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:cursor-pointer" />
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-4">
+                        <div>
+                          <label className="text-white/40 text-[10px] font-bold uppercase tracking-widest mb-1.5 block">緊急程度</label>
+                          <select name="priority" value={taskForm.priority} onChange={handleTaskChange} className="w-full bg-[#0f172a] border border-white/5 rounded-2xl p-4 text-sm text-white outline-none appearance-none focus:border-blue-500">
+                            <option value="high">三級 - 緊急</option><option value="medium">二級 - 重要</option><option value="low">一級 - 常規</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="text-white/40 text-[10px] font-bold uppercase tracking-widest mb-1.5 block">提醒時間</label>
+                          <select name="deadlineHour" value={taskForm.deadlineHour} onChange={handleTaskChange} className="w-full bg-[#0f172a] border border-white/5 rounded-2xl p-4 text-sm text-white outline-none appearance-none focus:border-blue-500">
+                            <option value="全天">全天</option>
+                            {Array.from({length: 24}).map((_, i) => <option key={i} value={`${i<10?`0${i}`:i}:00`}>{i<10?`0${i}`:i}:00</option>)}
+                          </select>
+                        </div>
+                      </div>
+                      <button type="submit" className="w-full bg-emerald-600 text-white font-bold py-4 rounded-2xl mt-4 shadow-xl active:scale-[0.98] transition-all">{showTaskModal.mode === 'add' ? '建立任務' : '儲存變更'}</button>
+                    </form>
+                  </div>
+                </div>
+              )}
+
+              {showAddStrategyModal && (
+                <div className="fixed inset-0 z-[250] bg-[#0f172a]/80 backdrop-blur-md flex items-center justify-center p-6 animate-in fade-in">
+                  <div className="bg-[#1e293b] w-full max-w-sm rounded-[2.5rem] border border-white/10 p-6 shadow-2xl">
+                    <div className="flex justify-between items-center mb-6"><h3 className="text-white font-bold text-lg">新增戰略資產</h3><button onClick={() => setShowAddStrategyModal(false)} className="text-white/40 hover:text-white"><Icon name="X" size={20}/></button></div>
+                    <form className="space-y-4" onSubmit={handleAddStrategy}>
+                      <input name="title" required placeholder="戰略/專案名稱" className="w-full bg-[#0f172a] border border-white/5 rounded-2xl p-4 text-sm text-white outline-none focus:border-blue-500" />
+                      <div className="grid grid-cols-2 gap-4">
+                        <input name="company" required placeholder="所屬公司" className="w-full bg-[#0f172a] border border-white/5 rounded-2xl p-4 text-sm text-white outline-none focus:border-blue-500" />
+                        <input name="poc" required placeholder="窗口人員" className="w-full bg-[#0f172a] border border-white/5 rounded-2xl p-4 text-sm text-white outline-none focus:border-blue-500" />
+                      </div>
+                      <select name="type" className="w-full bg-[#0f172a] border border-white/5 rounded-2xl p-4 text-sm text-white outline-none appearance-none focus:border-blue-500">
+                          <option value="project">專案項目</option><option value="contact">商務人脈</option>
+                      </select>
+                      <textarea name="background" required placeholder="背景摘要..." className="w-full bg-[#0f172a] border border-white/5 rounded-2xl p-4 text-sm text-white outline-none h-24 resize-none focus:border-blue-500" />
+                      <button type="submit" className="w-full bg-purple-600 text-white font-bold py-4 rounded-2xl mt-4 shadow-xl shadow-purple-900/40 active:scale-[0.98] transition-all">建立並同步雲端</button>
+                    </form>
+                  </div>
+                </div>
+              )}
+
+              {showAddEmployeeModal && (
+                <div className="fixed inset-0 z-[250] bg-[#0f172a]/80 backdrop-blur-md flex items-center justify-center p-6 animate-in fade-in">
+                  <div className="bg-[#1e293b] w-full max-w-sm rounded-[2.5rem] border border-white/10 p-6 shadow-2xl">
+                    <div className="flex justify-between items-center mb-6"><h3 className="text-white font-bold text-lg">新增團隊成員</h3><button onClick={() => setShowAddEmployeeModal(false)} className="text-white/40 hover:text-white"><Icon name="X" size={20}/></button></div>
+                    <form className="space-y-4" onSubmit={handleAddEmployee}>
+                      <div>
+                        <label className="text-white/40 text-[10px] font-bold uppercase tracking-widest mb-1.5 block">員工姓名</label>
+                        <input name="name" required placeholder="例如：張明" className="w-full bg-[#0f172a] border border-white/5 rounded-2xl p-4 text-sm text-white outline-none focus:border-blue-500" />
+                      </div>
+                      <div>
+                        <label className="text-white/40 text-[10px] font-bold uppercase tracking-widest mb-1.5 block">職稱</label>
+                        <input name="title" required placeholder="例如：行銷專員" className="w-full bg-[#0f172a] border border-white/5 rounded-2xl p-4 text-sm text-white outline-none focus:border-blue-500" />
+                      </div>
+                      <button type="submit" className="w-full bg-indigo-600 text-white font-bold py-4 rounded-2xl mt-4 shadow-xl active:scale-[0.98] transition-all">加入團隊</button>
+                    </form>
+                  </div>
+                </div>
+              )}
+
+              {selectedEntity && <EntityDetailView entity={selectedEntity} onClose={() => setSelectedEntity(null)} showNotification={showNotification} onUpdateEntity={handleUpdateEntity} />}
+              {selectedEmployee && <EmployeeDetailView employee={selectedEmployee} onClose={() => setSelectedEmployee(null)} showNotification={showNotification} onUpdateEmployee={handleUpdateEmployee} />}
+
+              <main className="flex-1 overflow-y-auto scrollbar-hide relative z-0">
+                {activeTab === 'dashboard' && renderDashboard()}
+                {activeTab === 'schedule' && renderScheduleView()}
+                {activeTab === 'tasks' && renderTaskView()}
+                {activeTab === 'strategy' && renderStrategyView()}
+                {activeTab === 'employees' && renderEmployeeView()}
+              </main>
+
+              <nav className="bg-[#1e293b]/95 backdrop-blur-3xl border-t border-white/5 px-6 py-4 flex items-center justify-between pb-8 relative z-50">
+                <button onClick={() => setActiveTab('dashboard')} className={`flex flex-col items-center gap-1.5 transition-all ${activeTab === 'dashboard' ? 'text-blue-400 scale-105' : 'text-white/40 hover:text-white/80'}`}><Icon name="BarChart3" size={20} /><span className="text-[10px] font-bold">主頁</span></button>
+                <button onClick={() => setActiveTab('schedule')} className={`flex flex-col items-center gap-1.5 transition-all ${activeTab === 'schedule' ? 'text-blue-400 scale-105' : 'text-white/40 hover:text-white/80'}`}><Icon name="Calendar" size={20} /><span className="text-[10px] font-bold">日程</span></button>
+                <button onClick={() => setIsCalling(true)} className="relative -mt-16 bg-blue-600 p-4 rounded-[1.5rem] text-white shadow-[0_10px_30px_rgba(37,99,235,0.4)] ring-[6px] ring-[#0f172a] hover:scale-105 active:scale-95 transition-all"><Icon name="MessageSquare" size={26} /></button>
+                <button onClick={() => setActiveTab('strategy')} className={`flex flex-col items-center gap-1.5 transition-all ${activeTab === 'strategy' ? 'text-blue-400 scale-105' : 'text-white/40 hover:text-white/80'}`}><Icon name="TrendingUp" size={20} /><span className="text-[10px] font-bold">戰略</span></button>
+                <button onClick={() => setActiveTab('employees')} className={`flex flex-col items-center gap-1.5 transition-all ${activeTab === 'employees' ? 'text-blue-400 scale-105' : 'text-white/40 hover:text-white/80'}`}><Icon name="Users" size={20} /><span className="text-[10px] font-bold">團隊</span></button>
+              </nav>
+
+              {isCalling && (
+                <div className="absolute inset-0 z-[500] bg-[#0f172a]/95 backdrop-blur-xl flex flex-col p-8 animate-in slide-in-from-bottom duration-500">
+                   <div className="flex-1 flex flex-col justify-end space-y-6 pb-10 overflow-y-auto">
+                      <div className="flex justify-start animate-in slide-in-from-left"><div className="flex items-end gap-3 max-w-[85%]"><div className="w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center shrink-0 shadow-[0_10px_15px_rgba(37,99,235,0.5)]"><Icon name="Sparkles" size={14} className="text-white"/></div><div className="bg-blue-600/20 text-blue-100 p-4 rounded-3xl rounded-tl-none text-sm border border-blue-500/30 leading-relaxed">{assistantDialogue.ai}</div></div></div>
+                   </div>
+                   <div className="flex justify-center pb-8"><button onClick={() => setIsCalling(false)} className="p-5 bg-red-500 hover:bg-red-600 rounded-full text-white shadow-2xl active:scale-90 transition-all border-4 border-[#0f172a]"><Icon name="MicOff" size={24} /></button></div>
+                </div>
+              )}
+            </div>
+          );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
